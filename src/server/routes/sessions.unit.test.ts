@@ -414,7 +414,26 @@ describe('POST /sessions/switch（handleSwitchSession）', () => {
     const res = await handleSwitchSession(jsonRequest({ sessionId: 'ls-x' }), jsonResponse);
     expect(res.status).toBe(200);
     expect((await bodyOf(res)).sessionId).toBe('meta-1');
-    expect(chatEngineMocks.switchPiSession).toHaveBeenCalledWith('meta-1');
+    expect(chatEngineMocks.switchPiSession).toHaveBeenCalledWith('meta-1', {
+      preferArchivedHistory: false,
+    });
+  });
+
+  it('按会话元 id 载回:允许消费归档线(preferArchivedHistory=true)', async () => {
+    // reset 解绑后 meta 留着 archivedLoopSessionId——历史面板点「载回续跑」
+    // 必须让引擎把归档线重绑回来，否则用户只能看到一条空活线。
+    storeMocks.getSessionMetadata.mockReturnValue(
+      makeMeta('meta-2', {
+        loopSessionId: 'ls-empty',
+        archivedLoopSessionId: 'ls-archived',
+      } as Partial<SessionMetadata>),
+    );
+    chatEngineMocks.switchPiSession.mockResolvedValue(true);
+    const res = await handleSwitchSession(jsonRequest({ sessionId: 'meta-2' }), jsonResponse);
+    expect(res.status).toBe(200);
+    expect(chatEngineMocks.switchPiSession).toHaveBeenCalledWith('meta-2', {
+      preferArchivedHistory: true,
+    });
   });
 });
 

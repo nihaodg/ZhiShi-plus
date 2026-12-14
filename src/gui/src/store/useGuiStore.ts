@@ -684,7 +684,7 @@ export interface GuiState {
   removeRef(index: number): void;
   addHistory(text: string): void;
   // 1.3.3 历史面板：清单 / 会话管理 / 载回续跑
-  openHistoryPanel(force?: boolean): Promise<void>;
+  openHistoryPanel(): Promise<void>;
   closeHistoryPanel(): void;
   renameSession(id: string, title: string): Promise<void>;
   toggleSessionPinned(id: string): Promise<void>;
@@ -3061,10 +3061,10 @@ export const useGuiStore = create<GuiState>()((set, get) => ({
    * 落 historyError——面板据此展示 error 态（旧实现落 []，会把「载入
    * 失败」伪装成「暂无会话」）。
    */
-  async openHistoryPanel(force?: boolean) {
-    set({ page: 'history' });
-    if (!force && get().historySessions !== null) return;
-    set({ historyError: null });
+  async openHistoryPanel() {
+    // 每次点开历史都重拉清单——新会话落盘后必须立刻可见（旧的缓存短路
+    // 会让用户先点「刷新」才看到刚产生的记录）。
+    set({ page: 'history', historyError: null });
     const c = client;
     if (!c) {
       set({ historySessions: null, historyError: '未连接 sidecar' });

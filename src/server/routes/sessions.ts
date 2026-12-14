@@ -733,7 +733,8 @@ export async function handleSwitchSession(request: Request, jsonResponse: JsonRe
 
         let resolvedMetaId = payload.sessionId;
 
-        let targetLoopId = directMeta?.loopSessionId;
+        // 读闸目标:活线不存在时归档线也可能被显式载回(reviveArchivedLineIfLiveEmpty)。
+        let targetLoopId = directMeta?.loopSessionId ?? directMeta?.archivedLoopSessionId;
 
         if (!directMeta) {
 
@@ -755,7 +756,11 @@ export async function handleSwitchSession(request: Request, jsonResponse: JsonRe
 
 
 
-        const success = await switchPiSession(resolvedMetaId);
+        // 按会话元 id 载回(历史面板「载回续跑」)才允许消费 archived 历史——
+        // 按 loopSessionId 切换(线面板)必须尊重用户点的具体线。
+        const success = await switchPiSession(resolvedMetaId, {
+          preferArchivedHistory: directMeta !== null,
+        });
 
         if (!success) {
 

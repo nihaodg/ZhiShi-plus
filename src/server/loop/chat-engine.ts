@@ -623,6 +623,34 @@ export async function ensureMetaLoopLine(metaId: string): Promise<string | null>
   return loopId;
 }
 
+/**
+ * 显式载回历史会话的愈合:reset 解绑旧线时把 loop 线 id 存进
+ * archivedLoopSessionId;此后若该 meta 又被 `ensureMetaLoopLine` 愈合成一条
+ * 空线(旧行为),历史面板的行会盯着空线——用户点「载回续跑」只能回到空聊天,
+ * 归档里的历史被遮住。这里只在「活线为空、归档线有消息」时把 meta 重新绑回
+ * 归档线。
+ *
+ * 只由 `/sessions/switch` 的显式 meta 载回调用;启动恢复、环境切线等隐式路径
+ * 不消费 archived 字段(防 reset 历史复活纪律不变)。
+ */
+export async function reviveArchivedLineIfLiveEmpty(metaId: string): Promise<void> {
+  const meta = getSessionMetadata(metaId) as
+    | { loopSessionId?: string | null; archivedLoopSessionId?: string | null }
+    | null;
+  if (!meta) return;
+  const archived = meta.archivedLoopSessionId ?? null;
+  if (!archived) return;
+  const live = meta.loopSessionId ?? null;
+  if (live === archived) return;
+  const liveCount = live ? loadLoopSession(live).messages.length : 0;
+  if (liveCount > 0) return;
+  if (loadLoopSession(archived).messages.length === 0) return;
+  await updateSessionMetadata(metaId, { loopSessionId: archived } as Partial<SessionMetadata>);
+  console.log(
+    `[pi-engine] 载回历史会话 ${metaId}:重绑归档线 ${archived}(原活线 ${live ?? '无'} 为空)`,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // ChatEngine(1.1.7 ② — 原模块级 let 与导出函数的机械收拢;行为零变化)
 // ---------------------------------------------------------------------------
@@ -2389,11 +2417,18 @@ class ChatEngine {
    * 走 invokePiSession 独立通道,不再经本函数切引擎,B2b(TUI 重接幂等闸
    * 不命中 → 强停 cron turn)/B2c(旧线回填写错映射)的 cron 切面随之消失。
    */
-  async switchPiSession(metaId: string): Promise<boolean> {
+  async switchPiSession(
+    metaId: string,
+    options?: { preferArchivedHistory?: boolean },
+  ): Promise<boolean> {
     // 已在当前会话:幂等返回——不重建回放、更不要 busy 强停(TUI 启动会按
     // 环境分线映射重接当前会话,误伤进行中的 turn,如 cron)。
     if (metaId === this.boundSessionMetaId) return true;
     if (this.busy) this.stopPiChat();
+    // 历史面板按 meta id 显式载回:活线为空时优先重绑归档线(否则 reset 后
+    // 载回只能回到空聊天)。按 loopSessionId 切换(线面板)不传此开关——
+    // 用户点的是具体某条线,不能被改接到别的线。
+    if (options?.preferArchivedHistory) await reviveArchivedLineIfLiveEmpty(metaId);
     // B1 愈合走 ensureMetaLoopLine(B2 抽出的引擎无关版,cron invoke 通道
     // 同用):meta 存在但无 loopSessionId 绑定(cron new_session 的
     // createSession 不落 loopSessionId,唯一写入点是 ensureSessionBound——
@@ -3098,9 +3133,12 @@ export function getPiCurrentSessionRef(): { loopSessionId: string; sessionMetaId
   return getActiveEngine().getPiCurrentSessionRef();
 }
 
-export async function switchPiSession(metaId: string): Promise<boolean> {
+export async function switchPiSession(
+  metaId: string,
+  options?: { preferArchivedHistory?: boolean },
+): Promise<boolean> {
   const engine = getActiveEngine();
-  const switched = await engine.switchPiSession(metaId);
+  const switched = await engine.switchPiSession(metaId, options);
   // 幂等命中(同一会话)sessionId 不变,sync 是无害 no-op;换线后重同步键,
   // 调用方活跃指针改指新线(别的 actor 的指针不动——他们的线惰性重建)。
   syncEngineRegistry(engine);

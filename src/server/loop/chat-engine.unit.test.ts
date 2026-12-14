@@ -1116,6 +1116,48 @@ describe('1.2.6 批次A 回归(B1 cron new_session / B3 串线 / B10 配置面�
     expect(await switchPiSession('ghost')).toBe(false);
   });
 
+  it('reset 后按 meta 载回:活线为空 → 重绑归档线并回放历史(preferArchivedHistory)', async () => {
+    // reset 解绑后 meta 被愈合成空活线 ls-empty——历史真实存在 ls-archived。
+    // mock 模拟 SessionStore 的读改写语义（重绑后 getSessionMetadata 返回新绑定）。
+    const meta: Record<string, unknown> = {
+      id: 'meta-reset',
+      loopSessionId: 'ls-empty',
+      archivedLoopSessionId: 'ls-archived',
+    };
+    getSessionMetadataMock.mockImplementation(() => ({ ...meta }));
+    updateSessionMetadataMock.mockImplementationOnce(async (...args: unknown[]) => {
+      Object.assign(meta, args[1] as Record<string, unknown>);
+    });
+    loadLoopSessionMock
+      .mockReturnValueOnce({ messages: [], meta: null }) // revive 探活线
+      .mockReturnValue({ messages: [userMsg('旧历史')], meta: null }); // 探归档 / 重建回放
+    expect(await switchPiSession('meta-reset', { preferArchivedHistory: true })).toBe(true);
+    const rebind = updateSessionMetadataMock.mock.calls.find(
+      (c) =>
+        c[0] === 'meta-reset' &&
+        (c[1] as { loopSessionId?: unknown }).loopSessionId === 'ls-archived',
+    );
+    expect(rebind).toBeDefined();
+    expect(getPiCurrentSessionRef().loopSessionId).toBe('ls-archived');
+    // 历史重放（尾部孤立 user 会附中断注记，故按内容断言而非精确条数）。
+    expect(getPiMessages().some((m) => JSON.stringify(m.content).includes('旧历史'))).toBe(true);
+  });
+
+  it('按 loopSessionId 切换(线面板)不消费归档线——用户点的是具体线', async () => {
+    getSessionMetadataMock.mockReturnValue({
+      id: 'meta-reset',
+      loopSessionId: 'ls-empty',
+      archivedLoopSessionId: 'ls-archived',
+    });
+    expect(await switchPiSession('meta-reset')).toBe(true);
+    expect(getPiCurrentSessionRef().loopSessionId).toBe('ls-empty');
+    expect(
+      updateSessionMetadataMock.mock.calls.some(
+        (c) => (c[1] as { loopSessionId?: unknown }).loopSessionId === 'ls-archived',
+      ),
+    ).toBe(false);
+  });
+
   it('B3:busy 强停换线后,被中止 turn 的收尾写入起跑快照线,不串进新线', async () => {
     const release = gateFirstTurn();
     await sendPiChatMessage({ text: 'one' });

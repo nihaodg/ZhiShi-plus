@@ -182,11 +182,6 @@ export function HistoryPanel(): React.JSX.Element {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(true);
 
-  // 打开即载清单（store 幂等：已载过不重复拉）。
-  useEffect(() => {
-    void openHistoryPanel();
-  }, [openHistoryPanel]);
-
   // 点行 → 只读回看：拉 wire transcript 归约为局部 SessionState。
   useEffect(() => {
     if (!selectedId) return;
@@ -209,20 +204,46 @@ export function HistoryPanel(): React.JSX.Element {
       return;
     }
     const loopId = wireLoopId; // 闭包内稳定引用（TS 收窄不进闭包）；1.6.7 #2：reset 解绑行回落 archivedLoopSessionId 只读回看
+    // reset 解绑后 meta 可能又被愈合成一条空线（loopSessionId 非空但 wire 为空），
+    // 活线优先会遮住 archived 里的历史——此时回落归档线，保证点行就能看到聊天记录。
+    const archivedLoopId =
+      row.archivedLoopSessionId && row.archivedLoopSessionId !== loopId
+        ? row.archivedLoopSessionId
+        : undefined;
     let cancelled = false;
     setViewer({ status: 'loading' });
     void (async () => {
       try {
-        const res = await api.fetchSessionWire(c, loopId);
+        let res = await api.fetchSessionWire(c, loopId);
         if (cancelled) return;
-        if (!res.success) {
+        // 活线可能连文件都没有（reset 后愈合出的空线 → 服务端 404），也可能是空线：
+        // 两种情况下都回落归档线，否则历史面板只显示错误 / 空回放。
+        let session = res.success ? buildHistorySession(res.messages ?? []) : null;
+        let usedLoopId = loopId;
+        if (archivedLoopId && (!session || session.items.length === 0)) {
+          try {
+            const archived = await api.fetchSessionWire(c, archivedLoopId);
+            if (cancelled) return;
+            if (archived.success) {
+              const archivedSession = buildHistorySession(archived.messages ?? []);
+              if (archivedSession.items.length > 0 || !session) {
+                res = archived;
+                session = archivedSession;
+                usedLoopId = archivedLoopId;
+              }
+            }
+          } catch {
+            /* 归档线读失败：保留活线结果，不阻塞面板 */
+          }
+        }
+        if (!session) {
           setViewer({ status: 'error', error: res.error ?? 'wire transcript 读取失败' });
           return;
         }
         // 1.4.6 历史研究档案：随 wire 一并加载（独立失败/无实体 → null，不影响回放）。
         let archive: ArchiveSnapshot | null = null;
         try {
-          const ar = await api.fetchArchiveList(c, { sessionId: loopId });
+          const ar = await api.fetchArchiveList(c, { sessionId: usedLoopId });
           if (ar.ok && ar.archive && ar.archive.entities.length > 0) archive = ar.archive;
         } catch {
           /* 档案缺失不影响回放 */
@@ -230,7 +251,7 @@ export function HistoryPanel(): React.JSX.Element {
         if (cancelled) return;
         setViewer({
           status: 'ok',
-          session: buildHistorySession(res.messages ?? []),
+          session,
           truncated: res.truncated === true,
           totalMessages: res.totalMessages,
           archive,
@@ -287,7 +308,7 @@ export function HistoryPanel(): React.JSX.Element {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <button className="btn small" onClick={() => void openHistoryPanel(true)} title="重新拉取线清单">
+        <button className="btn small" onClick={() => void openHistoryPanel()} title="重新拉取线清单">
           ⟳ 刷新
         </button>
         <button className="history-close" onClick={() => setPage('chat')} title="Esc 返回线视图">
@@ -359,7 +380,7 @@ export function HistoryPanel(): React.JSX.Element {
                 <div className="hv-mid">
                   <div className="hv-title">{selectedRow.title}</div>
                   <div className="hv-sub">
-                    {fmtDate(selectedRow.lastActiveAt)} · {selectedRow.messageCount} 条消息
+                    {fmtDate(selectedRow.lastActiveAt)} · {viewer.totalMessages ?? selectedRow.messageCount} 条消息
                     {selectedRow.envKey ? ` · ${selectedRow.envKey}` : ' · 宿主'}
                   </div>
                 </div>
