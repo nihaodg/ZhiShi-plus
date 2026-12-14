@@ -1,7 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "无窗口桌面壳：保留插件权限声明（当前无 webview 消费方）。",
+  "description": "GUI 主窗口的插件权限声明（dialog 用于工作区目录选择）。",
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "updater:default",
