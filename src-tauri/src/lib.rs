@@ -190,8 +190,33 @@ pub fn run() {
             // append protected by a mutex.
             logger::init_buffered_writer();
 
-            // 无窗口桌面壳（2.1 起 GUI 主窗口删除）：不再创建 WebView，
-            // 也就没有 WebView2 磁盘缓存需要版本化。
+            // GUI 主窗口（本地构建恢复）：tauri.conf.json 中 label=main 的
+            // 窗口定义为 create:false，由这里在日志 / 数据目录就绪后显式创建。
+            // 若未来要恢复版本化 WebView2 缓存目录，在 builder 上追加
+            // .data_directory(...) 即可。
+            {
+                let window_config = app
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|w| w.label == "main")
+                    .cloned();
+                match window_config {
+                    Some(window_config) => {
+                        let builder = tauri::WebviewWindowBuilder::from_config(
+                            app.handle(),
+                            &window_config,
+                        )
+                        .expect("GUI 主窗口 builder 构造失败");
+                        builder.build().expect("GUI 主窗口创建失败");
+                        ulog_info!("[App] GUI main window created");
+                    }
+                    None => ulog_error!(
+                        "[App] tauri.conf.json 缺少 label=main 的窗口定义，GUI 不会显示"
+                    ),
+                }
+            }
 
             // USB Portable: ensure the resolved data directory exists (needed
             // for portable mode where the directory may not have been created

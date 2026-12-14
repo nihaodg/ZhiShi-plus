@@ -1,4 +1,4 @@
-# ZhiShi — 安全研究 Harness
+# ZhiShi-plus — 安全研究 Harness（桌面版）
 
 <p align="center">
   <picture>
@@ -9,6 +9,8 @@
 
 **v2.3.0 · 安全研究领域的 agent harness：多环境协同、原生语义查询、环境融合、研究档案。**
 
+> **ZhiShi-plus** 是基于上游 [LielingAi/ZhiShi](https://github.com/LielingAi/ZhiShi) v2.3.0 的增强分支：保留 CLI / TUI / sidecar 的全部能力，恢复并重做了桌面 GUI（Tauri v2 + React），提供 Windows 安装包与免安装版。具体改动见 [ZhiShi-plus 改了什么](#zhishi-plus-改了什么)。
+
 [![Version](https://img.shields.io/github/v/tag/LielingAi/ZhiShi)](https://github.com/LielingAi/ZhiShi/tags)
 [![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue.svg)]()
@@ -16,18 +18,67 @@
 [![Homepage](https://img.shields.io/badge/Homepage-zhishi.help-blue)](https://zhishi.help)
 
 > 📖 **新用户从这里开始：[使用指南](docs/user-guide.md)** —— 安装、选环境、配模型、TUI 操作、常见问题。
-> 📦 **安装（2.1 起唯一形态）**：
+>
+> 🖥️ **Windows 桌面版（本仓库新增）**：Tauri v2 + React GUI，安装包 / 免安装包均由本仓库构建，见下文「Windows 桌面版（Tauri + React GUI）」。构建产物不随源码仓库分发。
+>
+> ⌨️ **CLI / TUI（上游形态，仍保留）**：
 >
 > ```bash
 > npm i -g https://github.com/LielingAi/ZhiShi/releases/latest/download/zhishi-latest.tgz
 > zhishi
 > ```
 >
-> 一个 tgz 内嵌 5 平台二进制；需要 Node ≥ 22.5。该链接始终指向最新版；历史版本见 [Releases](https://github.com/LielingAi/ZhiShi/releases)。
+> 一个 tgz 内嵌 5 平台二进制；需要 Node ≥ 22.5。该链接始终指向**上游**最新版；历史版本见 [上游 Releases](https://github.com/LielingAi/ZhiShi/releases)。
 
 > 以实战出发的**漏洞研究专用 harness**。
 
 > **免责声明**：本工具仅面向**合法授权**的安全研究（漏洞挖掘、复现、渗透测试）。禁止对未授权目标使用；使用者须遵守当地法律法规，作者不承担任何非法使用产生的后果。
+
+---
+
+## ZhiShi-plus 改了什么
+
+> 代码基线与上游 v2.3.0 一致；以下为本分支新增 / 修复的部分。
+
+### 1. 桌面 GUI 回归（Tauri v2 + React）
+
+- 恢复 v2.0.8 的 React GUI（`src/gui`）并接到 Tauri 主窗口：`src-tauri/tauri.conf.json` 的 `frontendDist` 指向 `../src/gui/dist`，窗口由 `src-tauri/src/lib.rs` 显式创建。
+- Kila 风格三栏布局：左侧会话栏（272px，可折叠）、中央圆角工作区、右侧检查器（320px）；浮动圆角面板、16/10/8 圆角、8px 面板间距、10px 边距。
+- 业务仍全部走 sidecar：GUI 只通过 `get_sidecar_port` IPC 取端口，HTTP / SSE / WS 直连 `127.0.0.1`，没有第二套后端。
+
+### 2. 两套成品主题 + 自定义主题
+
+- 深色「Soft Porcelain Dark」：近黑中性底 + 青瓷强调。
+- 浅色「Warm Parchment」：暖羊皮纸底 + 赭金强调，用户气泡 / 选中态 / 滚动条同步暖化（替换原冷白「Porcelain graphite」）。
+- 自定义：设置 → 外观 → 自定义，取色器 + 5 个预设主色 + 深 / 浅底色；即时预览并持久化（`zhishi.gui.customAccent` / `zhishi.gui.customBase`）。
+- 浅色底会把自定义主色向近黑压到 58%，避免亮黄等颜色在白底上对比度不足；侧栏与状态栏的主题按钮按 **深色 → 浅色 → 自定义** 循环。
+
+<p align="center">
+  <img src="assets/zhishi-plus/gui-light.png" alt="暖色浅色主题" width="49%">
+  <img src="assets/zhishi-plus/gui-custom-dark.png" alt="自定义深色主题" width="49%">
+</p>
+<p align="center">
+  <img src="assets/zhishi-plus/gui-custom-light.png" alt="自定义浅色主题" width="49%">
+  <img src="assets/zhishi-plus/appearance.png" alt="外观设置" width="49%">
+</p>
+
+### 3. Windows 打包与内置运行时
+
+- NSIS 安装包 + 免安装整合包；内置 Node 24.14 运行时、sidecar（`server-dist.js`）、CLI 与 `bundled-*` 资源，目标机无需预装 Node。
+- 本地构建无签名时使用 `--config '{"bundle":{"createUpdaterArtifacts":false}}'` 关闭 updater artifacts。
+
+### 4. 正确性 / 稳定性修复
+
+- **工作区跨重启保留**：全局 sidecar 的 agent dir 固定为 `<数据目录>/workspace`；`SidecarInstance` 新增 `cleanup_dir`，退出时只删 temp 兜底目录，不再误删线 / 会话数据。
+- **Node 24 / Windows 复制崩溃**：非 ASCII 源路径的递归 `fs.cpSync` 会直接终止进程（exit 127）；改为逐项 `copyFileSync` 的 `copyDirRecursiveSync`（`src/server/utils/fs-utils.ts`），技能 / 配方播种与任务目录搬移共用。
+- **启动 AbortError**：SSE 事件分发栈内同步 `reconnect()` 会中止正在派发的流；改用 `queueMicrotask` 延后切线。
+- **类型修复**：`src/server/skills-config.ts` 补 `unlinkSync` 导入。
+- SQLite 在 Node 24 走 `node:sqlite`，better-sqlite3 仅作旧 Node 兜底。
+
+### 5. 验证
+
+- `npm run typecheck` 通过；主题 / 工作区 / fs-utils 等相关单测通过。
+- 实机 exe（Windows 11，150% DPI）：窗口 1280×840 逻辑像素，三栏无横向溢出，sidecar `/health/ready` = `ready`，控制台 0 错误，关闭后 sidecar 全部回收（residual=0）。
 
 ---
 
@@ -358,6 +409,31 @@ node scripts/release/publish-npm.mjs                        # dry-run（--yes �
 ```
 
 `--bundle` 会把 5 个平台的 TUI 二进制塞进主包并删掉 `optionalDependencies`，产出一个可直接 `npm i -g <tgz|URL>` 的 tarball；不加 `--bundle` 则是主包 + 平台包（registry 按平台装一个）。
+
+### Windows 桌面版（Tauri + React GUI）
+
+前置：Node ≥ 22.5、Rust stable、Windows 10/11（WebView2，Win11 自带）。
+
+```bash
+npm install
+npm run tauri:build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
+产物：
+
+- 应用：`src-tauri/target/release/zhishi.exe`
+- 安装包：`src-tauri/target/release/bundle/nsis/ZhiShi_2.3.0_x64-setup.exe`
+- 免安装：把 `zhishi.exe` 与同目录资源（`nodejs/`、`bundled-*/`、`server-dist.js`、`sqlite-runtime/`、`pty-runtime/`、`tsx-runtime/`、`cli/`、`shared/`）放在一起，整个目录即可拷走
+
+本地构建没有签名，所以关闭 `createUpdaterArtifacts`；正式发版时去掉该参数并配好签名。
+
+GUI 开发态：`cd src/gui && npm run dev`（5173），另起 sidecar：
+
+```bash
+node src-tauri/resources/server-dist.js --agent-dir "$PWD" --port 3000
+```
+
+浏览器打开 `http://localhost:5173/?port=3000`。
 
 ## 架构
 

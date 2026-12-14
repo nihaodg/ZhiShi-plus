@@ -1186,9 +1186,14 @@ pub struct SidecarInstance {
     pub port: u16,
     /// Agent directory (None for global sidecar)
     pub agent_dir: Option<PathBuf>,
+    /// Directory to delete on shutdown — only set when the global sidecar had
+    /// to fall back to an OS temp directory (data dir unresolvable). The normal
+    /// global agent dir is `<数据目录>/workspace`, which holds the GUI's
+    /// line/session data and MUST survive restarts.
+    cleanup_dir: Option<PathBuf>,
     /// Whether the sidecar passed initial health check
     pub healthy: bool,
-    /// Whether this is a global sidecar (uses temp directory)
+    /// Whether this is a global sidecar (uses a dedicated workspace)
     pub is_global: bool,
     /// When this instance was created — used by health monitor to apply startup grace period.
     /// During the grace window the monitor skips health checks, preventing false "unhealthy"
@@ -1226,12 +1231,11 @@ impl Drop for SidecarInstance {
         ulog_info!("[sidecar] Drop: killing process on port {}", self.port);
         let _ = kill_process(&mut self.process);
         
-        // Clean up temp directory for global sidecar
-        if self.is_global {
-            if let Some(ref dir) = self.agent_dir {
-                ulog_info!("[sidecar] Cleaning up temp directory: {:?}", dir);
-                let _ = std::fs::remove_dir_all(dir);
-            }
+        // Only the temp-dir fallback is disposable——持久工作区（线/会话数据）
+        // 绝不能随进程退出删除。
+        if let Some(ref dir) = self.cleanup_dir {
+            ulog_info!("[sidecar] Cleaning up temp directory: {:?}", dir);
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }
@@ -2599,28 +2603,40 @@ pub fn start_tab_sidecar<R: Runtime>(
     if is_global {
         cmd.arg("--no-pre-warm");
     }
+    let mut cleanup_dir: Option<PathBuf> = None;
     let effective_agent_dir = if let Some(ref dir) = agent_dir {
         cmd.arg("--agent-dir").arg(dir);
         Some(dir.clone())
     } else {
-        // Global sidecar: use temp directory
-        let temp_dir = std::env::temp_dir().join(format!("zhishi-global-{}", std::process::id()));
-        ulog_info!("[sidecar] Creating temp agent directory: {:?}", temp_dir);
+        // Global sidecar 的工作区必须跨重启稳定：GUI 的线清单（line/list）、
+        // 环境分线映射都按 workspace 过滤，temp-<pid> 目录会让每次启动都换
+        // 一个空工作区（历史线「消失」）。固定到 <数据目录>/workspace；
+        // 数据目录不可解析时才退回 temp——只有后者允许在退出时删除。
+        let (workspace_dir, disposable) = match crate::app_dirs::zhishi_data_dir() {
+            Some(data_dir) => (data_dir.join("workspace"), None),
+            None => {
+                let dir = std::env::temp_dir()
+                    .join(format!("zhishi-global-{}", std::process::id()));
+                (dir.clone(), Some(dir))
+            }
+        };
+        cleanup_dir = disposable;
+        ulog_info!("[sidecar] Creating global agent directory: {:?}", workspace_dir);
 
         // Create directory and fail early if unable to create
-        std::fs::create_dir_all(&temp_dir).map_err(|e| {
+        std::fs::create_dir_all(&workspace_dir).map_err(|e| {
             let err = format!(
-                "[sidecar] Failed to create temp directory {:?}: {}. \
-                 Check permissions on TEMP directory ({}). \
+                "[sidecar] Failed to create global agent directory {:?}: {}. \
+                 Check permissions on the data directory ({}). \
                  This directory is required for Global Sidecar to store runtime data.",
-                temp_dir, e, std::env::temp_dir().display()
+                workspace_dir, e, std::env::temp_dir().display()
             );
             ulog_error!("{}", err);
             err
         })?;
 
-        cmd.arg("--agent-dir").arg(&temp_dir);
-        Some(temp_dir)
+        cmd.arg("--agent-dir").arg(&workspace_dir);
+        Some(workspace_dir)
     };
 
     // Set working directory to script's parent directory
@@ -2746,6 +2762,7 @@ pub fn start_tab_sidecar<R: Runtime>(
         process: child,
         port,
         agent_dir: effective_agent_dir,
+        cleanup_dir,
         healthy: false,
         is_global,
         created_at: std::time::Instant::now(),

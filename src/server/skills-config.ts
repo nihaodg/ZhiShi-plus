@@ -9,11 +9,11 @@
 
 import { createHash } from 'crypto';
 
-import { cpSync, existsSync, readdirSync, readFileSync, readlinkSync, renameSync, unlinkSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync, renameSync, unlinkSync } from 'fs';
 
 import { join } from 'path';
 
-import { ensureDirSync } from './utils/fs-utils';
+import { copyDirRecursiveSync, ensureDirSync } from './utils/fs-utils';
 import { getZhiShiDataDir } from './utils/app-dirs';
 
 import { getHomeDirOrNull } from './utils/platform';
@@ -66,7 +66,7 @@ export function syncEnvironmentRecipes(
     const dst = join(root, entry.name);
     try {
       if (!existsSync(dst)) {
-        cpSync(src, dst, { recursive: true });
+        copyDirRecursiveSync(src, dst);
         console.log(`[seed] recipe seeded: ${entry.name}`);
         outcomes.push({ id: entry.name, action: 'seeded' });
         continue;
@@ -81,7 +81,7 @@ export function syncEnvironmentRecipes(
       const backup = nextRecipeBackupPath(root, entry.name);
       renameSync(dst, backup);
       try {
-        cpSync(src, dst, { recursive: true });
+        copyDirRecursiveSync(src, dst);
       } catch (err) {
         try { renameSync(backup, dst); } catch { /* 已尽力，备份仍在 */ }
         throw err;
@@ -171,7 +171,7 @@ export function syncToolSkills(
         renameSync(dst, backup);
       }
       try {
-        cpSync(src, dst, { recursive: true });
+        copyDirRecursiveSync(src, dst);
       } catch (err) {
         if (backup) {
           try { renameSync(backup, dst); } catch { /* 已尽力，备份仍在 */ }

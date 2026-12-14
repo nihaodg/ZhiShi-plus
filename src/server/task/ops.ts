@@ -23,10 +23,12 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
 import { writeFileAtomic } from 'zhishi-loop-core/file-lock';
+
+import { copyDirRecursiveSync } from '../utils/fs-utils';
 
 import { recordTrustTransition } from '../memory/trust';
 import { validateCronExpression } from './cron';
@@ -514,7 +516,9 @@ function moveDir(src: string, dst: string): void {
     // EXDEV / 跨卷等：退化成复制后删除（任务文档是小 markdown，代价可接受）
   }
   mkdirSync(dst, { recursive: true });
-  cpSync(src, dst, { recursive: true });
+  // 逐项复制（不走 cpSync）：Node 24 在 Windows 上对非 ASCII 源路径的
+  // recursive cpSync 会终止进程，任务文档目录可能位于中文用户名下。
+  copyDirRecursiveSync(src, dst);
   rmSync(src, { recursive: true, force: true });
 }
 

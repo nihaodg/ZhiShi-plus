@@ -6,9 +6,20 @@
  * needing to remember the underlying trap.
  */
 
-import { mkdirSync, statSync } from 'fs';
+import {
+    copyFileSync,
+    lstatSync,
+    mkdirSync,
+    readdirSync,
+    readlinkSync,
+    rmdirSync,
+    statSync,
+    symlinkSync,
+    unlinkSync,
+} from 'fs';
 import type { Dirent } from 'fs';
 import { mkdir } from 'fs/promises';
+import { join } from 'path';
 
 /**
  * Ensure a directory exists, creating parents as needed. Safe to call when the directory
@@ -95,5 +106,87 @@ export function isDirEntry(entry: Dirent, absPath: string): boolean {
     } catch {
         // Broken link, EACCES, ENOENT, etc. — treat as non-directory.
         return false;
+    }
+}
+
+/**
+ * Recursively copy a directory tree without `fs.cpSync`.
+ *
+ * Why not `cpSync`: Node 24 on Windows **terminates the process** (exit 127,
+ * no catchable JS exception) when a recursive `cpSync` source path contains
+ * non-ASCII characters — observed with `C:\Users\xu\Desktop\项目重构\...`;
+ * the same tree copied from an ASCII path succeeds. Environment recipe and
+ * tool-skill seeding run from the install path, where Chinese user names
+ * and install directories are common, so the native crash surface must be
+ * avoided. Per-entry `copyFileSync` is unaffected.
+ *
+ * Keeps the synchronous contract (callers and unit tests rely on it).
+ * Symlinks are recreated as links rather than followed; a link that cannot
+ * be recreated (e.g. platform restriction, existing target) is skipped so
+ * it does not block the rest of the tree.
+ *
+ * On failure the partially written `dst` is removed before rethrowing, so
+ * callers that back up the old version can `rename` it back — on Windows
+ * renaming onto an existing directory fails.
+ */
+export function copyDirRecursiveSync(src: string, dst: string): void {
+    mkdirSync(dst, { recursive: true });
+    try {
+        for (const entry of readdirSync(src, { withFileTypes: true })) {
+            const from = join(src, entry.name);
+            const to = join(dst, entry.name);
+            const stat = lstatSync(from);
+            if (stat.isSymbolicLink()) {
+                try {
+                    symlinkSync(readlinkSync(from), to);
+                } catch {
+                    // Platform restriction or target exists: skip this link.
+                }
+                continue;
+            }
+            if (stat.isDirectory()) {
+                copyDirRecursiveSync(from, to);
+                continue;
+            }
+            if (stat.isFile()) {
+                copyFileSync(from, to);
+            }
+        }
+    } catch (err) {
+        removeDirRecursiveSync(dst);
+        throw err;
+    }
+}
+
+/**
+ * Recursively remove a directory without following symlinks (and without
+ * the recursive `std::filesystem` code path avoided by
+ * {@link copyDirRecursiveSync}). Best-effort: per-entry failures are
+ * skipped, and the final `rmdir` failure leaves the remaining directory in
+ * place rather than throwing.
+ */
+export function removeDirRecursiveSync(dir: string): void {
+    let entries;
+    try {
+        entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+        return;
+    }
+    for (const entry of entries) {
+        const target = join(dir, entry.name);
+        if (entry.isDirectory() && !entry.isSymbolicLink()) {
+            removeDirRecursiveSync(target);
+            continue;
+        }
+        try {
+            unlinkSync(target);
+        } catch {
+            // Broken link or locked entry: keep cleaning the rest.
+        }
+    }
+    try {
+        rmdirSync(dir);
+    } catch {
+        // Non-empty or undeletable: leave the remainder for the caller.
     }
 }

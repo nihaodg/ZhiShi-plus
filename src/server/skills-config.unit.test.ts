@@ -13,17 +13,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { syncEnvironmentRecipes } from './skills-config';
 
-// A3-4 回归：syncToolSkills 覆盖路径必须备份 + cp 失败回滚。用可控的 cpSync
-// 故障注入验证回滚（skills-config 从 'fs' 裸导入，本文件测试辅助走 'node:fs'
-// 不受影响）。
-const cpFault = vi.hoisted(() => ({ fail: false }));
+// A3-4 回归：syncToolSkills 覆盖路径必须备份 + 复制失败回滚。用可控的
+// copyFileSync 故障注入验证回滚（skills-config 的递归复制逐项走
+// copyFileSync，不用 cpSync；本文件测试辅助走 'node:fs' 不受影响）。
+const copyFault = vi.hoisted(() => ({ fail: false }));
 vi.mock('fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs')>();
   return {
     ...actual,
-    cpSync: (...args: Parameters<typeof actual.cpSync>) => {
-      if (cpFault.fail) throw new Error('simulated cpSync failure');
-      return actual.cpSync(...args);
+    copyFileSync: (...args: Parameters<typeof actual.copyFileSync>) => {
+      if (copyFault.fail) throw new Error('simulated copyFileSync failure');
+      return actual.copyFileSync(...args);
     },
   };
 });
@@ -173,15 +173,15 @@ describe('syncToolSkills（1.5.1 工具侧技能分发）', () => {
     expect(readFileSync(join(root, `range-ops.bak-${dateStamp()}`, 'SKILL.md'), 'utf-8')).toBe('# range-ops OLD');
   });
 
-  it('A3-4：cp 失败 → 回滚旧版不留空位，记 failed', async () => {
+  it('A3-4：复制失败 → 回滚旧版不留空位，记 failed', async () => {
     const { syncToolSkills } = await import('./skills-config');
     writeSkill(root, 'range-ops', '# range-ops OLD');
-    cpFault.fail = true;
+    copyFault.fail = true;
     try {
       const outcomes = syncToolSkills(bundled, root);
       expect(outcomes.find((o) => o.id === 'range-ops')?.action).toBe('failed');
     } finally {
-      cpFault.fail = false;
+      copyFault.fail = false;
     }
     // 旧版回滚复位，备份已 rename 回去
     expect(readFileSync(join(root, 'range-ops', 'SKILL.md'), 'utf-8')).toBe('# range-ops OLD');
