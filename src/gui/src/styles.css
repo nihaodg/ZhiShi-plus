@@ -40,6 +40,21 @@ body.light {
   --red: #a94f49; --green: #4f7a4f;
   --shadow: 0 18px 48px rgba(74,56,22,.16);
 }
+/* 标准浅色板 = 白底 + 极浅灰画布（body.plain 开关）。现代 SaaS / 开发者
+   工具的常见形态：面板纯白 #fff、画布 #f3f4f6，层次靠 1px 边线与极轻
+   投影而非深色对比；强调色取深青（白底上正文/按钮对比度可读），不再沿用
+   暖纸板的赭金。与 body.light 互斥由 applyThemeToDocument 保证。 */
+body.plain {
+  --bg: #f3f4f6; --bg-deep: #e9ecef;
+  --panel: #ffffff; --panel-2: #f8f9fa; --panel-3: #f1f3f5;
+  --border: #e2e5e9; --border-soft: #eceef1;
+  --text: #111827; --text-dim: #374151; --muted: #6b7280; --faint: #9ca3af;
+  --cyan: #1a6b73; --cyan-dim: #d9edef;
+  --accent-rgb: 26, 107, 115;
+  --amber: #b45309; --purple: #5b5bd6;
+  --red: #dc2626; --green: #15803d;
+  --shadow: 0 16px 40px rgba(17,24,39,.10);
+}
 
 html, body, #root { height: 100%; }
 body {
@@ -1542,6 +1557,14 @@ body.light {
   --user-bubble-border: #4d3b17;
   --surface-shadow: 0 1px 3px rgba(74, 56, 22, .10);
 }
+/* 标准浅色：用户气泡用深青实底 + 白字（与强调色同族）；面板阴影压到极轻，
+   白底上主要靠边线分层。 */
+body.plain {
+  --user-bubble: #1a6b73;
+  --user-bubble-fg: #f5fbfb;
+  --user-bubble-border: #14565d;
+  --surface-shadow: 0 1px 2px rgba(17, 24, 39, .05), 0 2px 8px rgba(17, 24, 39, .04);
+}
 
 body {
   background: var(--bg);
@@ -1621,12 +1644,66 @@ body {
   font-family: var(--mono); font-size: 15px; font-weight: 700;
   letter-spacing: -.03em;
 }
-body.light .ks-logo { color: #f6fbfb; }
+body.light .ks-logo, body.plain .ks-logo { color: #f6fbfb; }
 .ks-head-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .ks-brand { font-size: 14px; font-weight: 650; color: var(--text); letter-spacing: -.01em; }
 .ks-workspace {
   font-size: 11px; color: var(--muted); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; margin-top: 1px;
+}
+/* 工作区选择（2.4）：头部第二行变成按钮，点开内联菜单选择/切换根目录。 */
+.ks-workspace-btn {
+  display: flex; align-items: center; gap: 4px; min-width: 0;
+  padding: 0; border: none; background: transparent; text-align: left;
+  color: var(--muted); font-family: inherit; cursor: pointer;
+  border-radius: 5px; transition: color .14s;
+}
+.ks-workspace-btn:hover { color: var(--text); }
+.ks-workspace-btn:disabled { cursor: default; opacity: .7; }
+.ks-ws-caret { flex: none; transition: transform .15s; }
+.ks-ws-caret.open { transform: rotate(180deg); }
+.ks-ws-menu {
+  flex: none; margin: 0 12px 8px; padding: 6px;
+  background: var(--panel-2); border: 1px solid var(--border-soft);
+  border-radius: var(--radius-inner);
+  display: flex; flex-direction: column; gap: 1px;
+  max-height: 46vh; overflow-y: auto;
+}
+.ks-ws-title {
+  padding: 6px 8px 3px; font-size: 10px; font-weight: 600;
+  letter-spacing: .07em; text-transform: uppercase; color: var(--faint);
+}
+.ks-ws-current {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 7px 8px; border-radius: var(--radius-control);
+  background: rgba(var(--accent-rgb), .08); color: var(--cyan);
+}
+.ks-ws-badge {
+  flex: none; margin-left: auto; padding: 0 6px;
+  font-size: 10px; line-height: 16px; color: var(--cyan);
+  border: 1px solid var(--cyan-dim); border-radius: 999px;
+}
+.ks-ws-item {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%;
+  padding: 6px 8px; border: none; border-radius: var(--radius-control);
+  background: transparent; color: var(--text-dim); text-align: left;
+  font-family: inherit; cursor: pointer; transition: background .12s, color .12s;
+}
+.ks-ws-item:hover:not(:disabled) { background: var(--panel-3); color: var(--text); }
+.ks-ws-item:disabled { cursor: default; opacity: .6; }
+.ks-ws-item > svg { margin-top: 2px; flex: none; }
+.ks-ws-current-main, .ks-ws-item-main {
+  display: flex; flex-direction: column; min-width: 0; flex: 1;
+}
+.ks-ws-name { font-size: 12.5px; font-weight: 550; }
+.ks-ws-path {
+  font-family: var(--mono); font-size: 10.5px; color: var(--faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ks-ws-divider { height: 1px; margin: 4px 6px; background: var(--border-soft); }
+.ks-ws-pick { align-items: center; color: var(--cyan); font-weight: 600; }
+.ks-ws-hint {
+  padding: 6px 8px 2px; font-size: 10.5px; line-height: 1.5; color: var(--faint);
 }
 .ks-icon-btn {
   display: inline-flex; align-items: center; justify-content: center;
@@ -1686,7 +1763,7 @@ body.light .ks-logo { color: #f6fbfb; }
   background: var(--cyan-dim);
   border-color: rgba(var(--accent-rgb), .35);
 }
-body.light .ks-item.on { background: var(--cyan-dim); border-color: var(--cyan); }
+body.light .ks-item.on, body.plain .ks-item.on { background: var(--cyan-dim); border-color: var(--cyan); }
 .ks-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--faint); }
 .ks-dot.running { background: var(--green); box-shadow: 0 0 0 3px rgba(119, 189, 144, .16); }
 .ks-dot.idle { background: var(--cyan); }
@@ -1798,7 +1875,7 @@ body.light .ks-item.on { background: var(--cyan-dim); border-color: var(--cyan);
   background: var(--cyan); color: #0c1a1b;
   font-size: 15px;
 }
-body.light .send-btn { color: #f6fbfb; }
+body.light .send-btn, body.plain .send-btn { color: #f6fbfb; }
 .send-btn:hover { filter: brightness(1.06); }
 .input-chips { gap: 6px; }
 .chip, .chip-type, .steer-badge, .arc-turn-badge { border-radius: 6px; }
@@ -1982,8 +2059,8 @@ kbd { border-radius: 5px; background: var(--panel-2); border-color: var(--border
   color: #f5fbfb; background: var(--cyan); border-color: var(--cyan);
   filter: brightness(1.07);
 }
-body:not(.light) .btn.primary,
-body:not(.light) .btn.primary:hover { color: #10171a; }
+body:not(.light):not(.plain) .btn.primary,
+body:not(.light):not(.plain) .btn.primary:hover { color: #10171a; }
 
 /* 命令中枢（Ctrl+K）/ 斜杠候选浮层：Kila 圆角浮面板 + 柔和选中行。 */
 .pal-backdrop { background: rgba(8, 12, 14, .42); backdrop-filter: blur(2px); padding-top: 15vh; }

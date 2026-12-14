@@ -1168,3 +1168,55 @@ pub fn get_sidecar_port(
     let port = raw.trim().parse::<u16>().ok();
     port
 }
+
+/// 2.4(GUI) 切换工作区：工作区是全局 sidecar 的 `--agent-dir`，是进程身份
+/// 的一部分（会话/线/环境映射都按 agentDir 隔离），不能在运行中热改——
+/// 这里停掉旧全局 sidecar、清端口文件、用新目录重新拉起，成功后把选择
+/// 落盘（`gui-workspace.path`，下次启动/崩溃重启沿用），返回新端口。
+///
+/// 必须在 spawn_blocking 里跑：start_global_sidecar 内含 reqwest::blocking
+/// 健康等待（冷启动可达数秒），同步命令会卡死主线程（GUI 冻结）。
+#[tauri::command]
+pub async fn switch_workspace(
+    app: AppHandle,
+    state: tauri::State<'_, crate::sidecar::ManagedSidecarManager>,
+    path: String,
+) -> Result<u16, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("工作区路径为空".to_string());
+    }
+    let dir = PathBuf::from(trimmed);
+    if !dir.is_absolute() {
+        return Err("请选择绝对路径的工作区目录".to_string());
+    }
+    if !dir.is_dir() {
+        return Err(format!("目录不存在或不可访问：{}", dir.display()));
+    }
+    if crate::sidecar::remote_mode_active() {
+        return Err("团队大脑模式下工作区由服务端决定，不能切换本机工作区".to_string());
+    }
+
+    let mgr = state.inner().clone();
+    let app_for_restart = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Drop the old instance first (Drop kills the process tree). Port file
+        // is cleared so the reloaded webview can't race back to the dead port.
+        {
+            let mut guard = mgr.lock().map_err(|e| format!("sidecar 状态锁失败：{e}"))?;
+            let _ = guard.remove_instance(crate::sidecar::GLOBAL_SIDECAR_ID);
+        }
+        crate::sidecar::remove_global_port_file();
+
+        let port = crate::sidecar::start_global_sidecar_with_workspace(
+            &app_for_restart,
+            &mgr,
+            Some(dir.clone()),
+        )?;
+        crate::sidecar::persist_selected_workspace(&dir)?;
+        ulog_info!("[sidecar] workspace switched to {:?} (port {})", dir, port);
+        Ok::<u16, String>(port)
+    })
+    .await
+    .map_err(|e| format!("切换工作区失败：{e}"))?
+}

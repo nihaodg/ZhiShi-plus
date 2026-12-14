@@ -1,15 +1,16 @@
 /**
  * 主题模式（1.3.2 深浅色 + 自定义主色，纯逻辑）。
  *
- * styles.css 已有 `body.light` 变量覆盖（浅色变量组）；切换 = 给 body 挂
- * `.light` class + localStorage 持久化。深色为默认（:root 变量即深色）。
- * 自定义模式在底色（深/浅）之上再覆盖一组 CSS 变量（主色 / 主色 RGB /
- * 柔色底 / 用户气泡），由 applyThemeToDocument 统一落到 body inline style。
- * DOM 副作用（挂 class / 读写 localStorage 的兜底）由 store 执行，本模块
- * 只放可单测的判定函数与颜色推导。
+ * styles.css 有两套浅色变量组：`body.light`（暖纸底 + 赭金）与
+ * `body.plain`（白底 + 极浅灰画布 + 深青强调，标准 SaaS Light Mode）。
+ * 切换 = 给 body 挂对应 class + localStorage 持久化；深色为默认
+ * （:root 变量即深色）。自定义模式在底色（深/浅）之上再覆盖一组 CSS
+ * 变量（主色 / 主色 RGB / 柔色底 / 用户气泡），由 applyThemeToDocument
+ * 统一落到 body inline style。DOM 副作用（挂 class / 读写 localStorage
+ * 的兜底）由 store 执行，本模块只放可单测的判定函数与颜色推导。
  */
 
-export type ThemeMode = 'dark' | 'light' | 'custom';
+export type ThemeMode = 'dark' | 'light' | 'plain' | 'custom';
 
 /** 自定义主题的底色（决定沿用深色还是浅色的基础变量组）。 */
 export type ThemeBase = 'dark' | 'light';
@@ -45,16 +46,17 @@ export const CUSTOM_THEME_CSS_VARS = [
   '--user-bubble-border',
 ] as const;
 
-/** 切换下一主题（dark → light → custom → dark）。 */
+/** 切换下一主题（dark → light → plain → custom → dark）。 */
 export function nextTheme(theme: ThemeMode): ThemeMode {
   if (theme === 'dark') return 'light';
-  if (theme === 'light') return 'custom';
+  if (theme === 'light') return 'plain';
+  if (theme === 'plain') return 'custom';
   return 'dark';
 }
 
 /** 未知值守卫（localStorage 可能是任意字符串）。 */
 export function isThemeMode(v: unknown): v is ThemeMode {
-  return v === 'dark' || v === 'light' || v === 'custom';
+  return v === 'dark' || v === 'light' || v === 'plain' || v === 'custom';
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -127,11 +129,14 @@ export function customThemeVars(custom: CustomTheme): Record<string, string> {
 
 /**
  * 主题 → body class + 自定义变量。无 DOM（单测/SSR）时静默返回。
+ * `light` 同时覆盖 custom 的浅色底（暖纸变量组）；`plain` 是独立的白底组，
+ * 两者互斥并各自在切走时摘除。
  */
 export function applyThemeToDocument(mode: ThemeMode, custom: CustomTheme): void {
   if (typeof document === 'undefined') return;
   const body = document.body;
   body.classList.toggle('light', mode === 'light' || (mode === 'custom' && custom.base === 'light'));
+  body.classList.toggle('plain', mode === 'plain');
   const vars = mode === 'custom' ? customThemeVars(custom) : null;
   for (const key of CUSTOM_THEME_CSS_VARS) {
     if (vars && key in vars) body.style.setProperty(key, vars[key]);

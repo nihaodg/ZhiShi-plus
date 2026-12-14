@@ -172,10 +172,16 @@ export function StatusBar(): React.JSX.Element {
         )}
         <span
           className="seg clickable theme-toggle"
-          title="切换主题（深色 → 浅色 → 自定义）"
+          title="切换主题（深色 → 浅色 → 标准浅色 → 自定义）"
           onClick={toggleTheme}
         >
-          {theme === 'dark' ? '☾ 深色' : theme === 'light' ? '☀ 浅色' : '◑ 自定义'}
+          {theme === 'dark'
+            ? '☾ 深色'
+            : theme === 'light'
+              ? '☀ 浅色'
+              : theme === 'plain'
+                ? '☀ 标准浅色'
+                : '◑ 自定义'}
         </span>
         {connectionState !== 'live' && (
           <span className="conn-state">

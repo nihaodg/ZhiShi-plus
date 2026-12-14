@@ -13,7 +13,11 @@ import type React from 'react';
 import {
   Archive,
   Boxes,
+  ChevronDown,
   ChevronRight,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   History,
   Moon,
   Palette,
@@ -24,10 +28,19 @@ import {
   Search,
   Settings,
   Sun,
+  SunMedium,
 } from 'lucide-react';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 
 import { useGuiStore } from '../store/useGuiStore';
 import { shortLineId, type LineRow } from '../model/lines';
+import {
+  isSameWorkspace,
+  loadRecentWorkspaces,
+  rememberWorkspace,
+  saveRecentWorkspaces,
+  workspaceBaseName,
+} from '../model/workspaces';
 import type { EnvEntry } from '../client/api';
 
 const COLLAPSE_KEY = 'zhishi.gui.sidebarCollapsed';
@@ -38,6 +51,28 @@ function readCollapsed(): boolean {
   } catch {
     return false;
   }
+}
+
+function browserStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+type TauriInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+
+function tauriInvoke(): TauriInvoke | undefined {
+  const w =
+    typeof window !== 'undefined'
+      ? (window as unknown as { __TAURI__?: { core?: { invoke?: TauriInvoke } } })
+      : undefined;
+  return w?.__TAURI__?.core?.invoke;
+}
+
+function errorText(err: unknown): string {
+  return typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
 }
 
 function envLabel(envKey: string, envs: EnvEntry[]): string {
@@ -80,9 +115,13 @@ export function LeftSidebar(): React.JSX.Element {
   const theme = useGuiStore((s) => s.theme);
   const toggleTheme = useGuiStore((s) => s.toggleTheme);
   const connectionState = useGuiStore((s) => s.connectionState);
+  const showToast = useGuiStore((s) => s.showToast);
 
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [query, setQuery] = useState('');
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [recents, setRecents] = useState<string[]>(() => loadRecentWorkspaces(browserStorage()));
 
   useEffect(() => {
     if (connectionState === 'live' && lines.length === 0) void refreshLines();
@@ -95,6 +134,19 @@ export function LeftSidebar(): React.JSX.Element {
       // 持久化失败不阻塞使用
     }
   }, [collapsed]);
+
+  // 工作区菜单：点菜单/按钮以外的区域关闭（不做全屏遮罩，保持轻量）。
+  useEffect(() => {
+    if (!wsMenuOpen) return;
+    const onDown = (e: MouseEvent): void => {
+      const el = e.target as HTMLElement | null;
+      if (!el?.closest('.ks-ws-menu') && !el?.closest('.ks-workspace-btn')) {
+        setWsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [wsMenuOpen]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -109,11 +161,54 @@ export function LeftSidebar(): React.JSX.Element {
     return sortRows(base);
   }, [lines, envs, query]);
 
-  const workspaceName = useMemo(() => {
-    if (!workspace) return '未选择工作区';
-    const parts = workspace.split(/[\\/]/).filter(Boolean);
-    return parts[parts.length - 1] ?? workspace;
-  }, [workspace]);
+  const workspaceName = workspace ? workspaceBaseName(workspace) : '未选择工作区';
+  const recentOther = useMemo(
+    () => recents.filter((p) => !workspace || !isSameWorkspace(p, workspace)),
+    [recents, workspace],
+  );
+
+  /** 切换工作区 = Rust 侧停旧全局 sidecar、用新 --agent-dir 重启，然后整页
+   *  重连（新端口 + 新 chat:init 的 workspace）；旧工作区的线/会话留在磁盘。 */
+  const switchWorkspace = async (target: string): Promise<void> => {
+    const path = target.trim();
+    if (!path || switching) return;
+    if (workspace && isSameWorkspace(path, workspace)) {
+      setWsMenuOpen(false);
+      showToast('已在该工作区');
+      return;
+    }
+    const invoke = tauriInvoke();
+    if (!invoke) {
+      showToast('仅桌面版支持切换工作区');
+      return;
+    }
+    const next = rememberWorkspace(recents, path);
+    setRecents(next);
+    saveRecentWorkspaces(browserStorage(), next);
+    setSwitching(true);
+    try {
+      await invoke('switch_workspace', { path });
+      window.location.reload();
+    } catch (err) {
+      setSwitching(false);
+      showToast(`切换工作区失败：${errorText(err)}`);
+    }
+  };
+
+  const pickWorkspace = async (): Promise<void> => {
+    if (switching) return;
+    try {
+      const picked = await openDialog({
+        directory: true,
+        multiple: false,
+        title: '选择工作区目录',
+      });
+      const path = Array.isArray(picked) ? picked[0] : picked;
+      if (typeof path === 'string' && path.trim()) await switchWorkspace(path);
+    } catch (err) {
+      showToast(`打开目录选择器失败：${errorText(err)}`);
+    }
+  };
 
   if (collapsed) {
     return (
@@ -149,12 +244,14 @@ export function LeftSidebar(): React.JSX.Element {
           <div className="ks-rail-spacer" />
           <button
             className="ks-rail-btn"
-            title="切换主题（深色 → 浅色 → 自定义）"
+            title="切换主题（深色 → 浅色 → 标准浅色 → 自定义）"
             onClick={toggleTheme}
           >
             {theme === 'dark' ? (
               <Sun size={18} />
             ) : theme === 'light' ? (
+              <SunMedium size={18} />
+            ) : theme === 'plain' ? (
               <Palette size={18} />
             ) : (
               <Moon size={18} />
@@ -172,9 +269,21 @@ export function LeftSidebar(): React.JSX.Element {
           <span className="ks-logo">Z</span>
           <div className="ks-head-text">
             <span className="ks-brand">ZhiShi</span>
-            <span className="ks-workspace" title={workspace ?? ''}>
-              {workspaceName}
-            </span>
+            <button
+              type="button"
+              className="ks-workspace-btn"
+              title={workspace ? `工作区：${workspace}（点击切换）` : '选择工作区'}
+              onClick={() => setWsMenuOpen((v) => !v)}
+              disabled={switching}
+            >
+              <span className="ks-workspace">
+                {switching ? '正在切换工作区…' : workspaceName}
+              </span>
+              <ChevronDown
+                size={12}
+                className={`ks-ws-caret ${wsMenuOpen ? 'open' : ''}`}
+              />
+            </button>
           </div>
           <button
             className="ks-icon-btn"
@@ -184,6 +293,56 @@ export function LeftSidebar(): React.JSX.Element {
             <PanelLeftClose size={17} />
           </button>
         </header>
+
+        {wsMenuOpen && (
+          <div className="ks-ws-menu">
+            <div className="ks-ws-title">工作区</div>
+            {workspace && (
+              <div className="ks-ws-current" title={workspace}>
+                <FolderOpen size={13} />
+                <div className="ks-ws-current-main">
+                  <span className="ks-ws-name">{workspaceName}</span>
+                  <span className="ks-ws-path">{workspace}</span>
+                </div>
+                <span className="ks-ws-badge">当前</span>
+              </div>
+            )}
+            {recentOther.length > 0 && (
+              <>
+                <div className="ks-ws-title">最近使用</div>
+                {recentOther.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className="ks-ws-item"
+                    title={p}
+                    disabled={switching}
+                    onClick={() => void switchWorkspace(p)}
+                  >
+                    <Folder size={13} />
+                    <span className="ks-ws-item-main">
+                      <span className="ks-ws-name">{workspaceBaseName(p)}</span>
+                      <span className="ks-ws-path">{p}</span>
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
+            <div className="ks-ws-divider" />
+            <button
+              type="button"
+              className="ks-ws-item ks-ws-pick"
+              disabled={switching}
+              onClick={() => void pickWorkspace()}
+            >
+              <FolderPlus size={14} />
+              <span>选择目录…</span>
+            </button>
+            <div className="ks-ws-hint">
+              切换后在该目录下恢复/新建对话；原工作区的线与会话保留在磁盘，随时可切回。
+            </div>
+          </div>
+        )}
 
         <div className="ks-actions">
           <button className="ks-primary-btn" onClick={() => void runReset()}>
@@ -289,17 +448,27 @@ export function LeftSidebar(): React.JSX.Element {
           </button>
           <button
             className="ks-nav-btn ks-theme"
-            title="切换主题（深色 → 浅色 → 自定义）"
+            title="切换主题（深色 → 浅色 → 标准浅色 → 自定义）"
             onClick={toggleTheme}
           >
             {theme === 'dark' ? (
               <Sun size={16} />
             ) : theme === 'light' ? (
+              <SunMedium size={16} />
+            ) : theme === 'plain' ? (
               <Palette size={16} />
             ) : (
               <Moon size={16} />
             )}
-            <span>{theme === 'dark' ? '浅色' : theme === 'light' ? '自定义' : '深色'}</span>
+            <span>
+              {theme === 'dark'
+                ? '浅色'
+                : theme === 'light'
+                  ? '标准浅色'
+                  : theme === 'plain'
+                    ? '自定义'
+                    : '深色'}
+            </span>
           </button>
         </nav>
       </div>

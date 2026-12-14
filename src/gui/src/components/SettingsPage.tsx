@@ -1209,7 +1209,7 @@ function ResearchTab(): React.JSX.Element {
   );
 }
 
-// ── 外观页签（深/浅色 + 自定义主色，localStorage 持久化） ──────────────
+// ── 外观页签（深色 / 暖浅色 / 标准浅色 + 自定义主色，localStorage 持久化） ──
 
 function AppearanceTab(): React.JSX.Element {
   const theme = useGuiStore((s) => s.theme);
@@ -1243,6 +1243,18 @@ function AppearanceTab(): React.JSX.Element {
               {theme === 'light' ? '✓ 当前' : ''}
             </span>
             <button className="btn small" onClick={() => setTheme('light')}>应用</button>
+          </div>
+        </div>
+        <div className="set-row">
+          <div>
+            <div className="sr-label">标准浅色</div>
+            <div className="sr-desc">白底面板 + 极浅灰画布（#FFFFFF / #F3F4F6）+ 深青强调色，现代 SaaS Light Mode</div>
+          </div>
+          <div className="sr-control">
+            <span className={`sr-status ${theme === 'plain' ? 'ok' : ''}`}>
+              {theme === 'plain' ? '✓ 当前' : ''}
+            </span>
+            <button className="btn small" onClick={() => setTheme('plain')}>应用</button>
           </div>
         </div>
       </div>
@@ -1299,7 +1311,7 @@ function AppearanceTab(): React.JSX.Element {
         <div className="set-row">
           <div>
             <div className="sr-desc">
-              点色板/取色器即时预览并持久化；侧栏与状态栏的主题按钮按 深色 → 浅色 → 自定义 循环。
+              点色板/取色器即时预览并持久化；侧栏与状态栏的主题按钮按 深色 → 浅色 → 标准浅色 → 自定义 循环。
             </div>
           </div>
           <div className="sr-control">

@@ -21,15 +21,17 @@ import {
 } from './theme';
 
 describe('theme', () => {
-  it('nextTheme dark → light → custom → dark 循环', () => {
+  it('nextTheme dark → light → plain → custom → dark 循环', () => {
     expect(nextTheme('dark')).toBe('light');
-    expect(nextTheme('light')).toBe('custom');
+    expect(nextTheme('light')).toBe('plain');
+    expect(nextTheme('plain')).toBe('custom');
     expect(nextTheme('custom')).toBe('dark');
   });
 
-  it('isThemeMode 认 dark/light/custom', () => {
+  it('isThemeMode 认 dark/light/plain/custom', () => {
     expect(isThemeMode('dark')).toBe(true);
     expect(isThemeMode('light')).toBe(true);
+    expect(isThemeMode('plain')).toBe(true);
     expect(isThemeMode('custom')).toBe(true);
     expect(isThemeMode('system')).toBe(false);
     expect(isThemeMode(undefined)).toBe(false);
@@ -37,6 +39,7 @@ describe('theme', () => {
 
   it('loadTheme：合法值读取；非法/缺失回落 dark（深色为默认）', () => {
     expect(loadTheme({ getItem: () => 'light' })).toBe('light');
+    expect(loadTheme({ getItem: () => 'plain' })).toBe('plain');
     expect(loadTheme({ getItem: () => 'custom' })).toBe('custom');
     expect(loadTheme({ getItem: () => 'dark' })).toBe('dark');
     expect(loadTheme({ getItem: () => 'solarized' })).toBe('dark');
@@ -116,6 +119,53 @@ describe('theme', () => {
 
   it('applyThemeToDocument 无 DOM 时静默返回', () => {
     expect(() => applyThemeToDocument('custom', DEFAULT_CUSTOM_THEME)).not.toThrow();
+  });
+
+  it('applyThemeToDocument：plain 与 light 互斥，切走时摘除对应 class', () => {
+    const classes = new Set<string>();
+    const vars = new Map<string, string>();
+    const g = globalThis as { document?: unknown };
+    const prevDoc = g.document;
+    g.document = {
+      body: {
+        classList: {
+          toggle(name: string, on: boolean) {
+            if (on) classes.add(name);
+            else classes.delete(name);
+          },
+        },
+        style: {
+          setProperty(k: string, v: string) {
+            vars.set(k, v);
+          },
+          removeProperty(k: string) {
+            vars.delete(k);
+          },
+        },
+      },
+    };
+    try {
+      applyThemeToDocument('plain', DEFAULT_CUSTOM_THEME);
+      expect(classes.has('plain')).toBe(true);
+      expect(classes.has('light')).toBe(false);
+
+      applyThemeToDocument('light', DEFAULT_CUSTOM_THEME);
+      expect(classes.has('light')).toBe(true);
+      expect(classes.has('plain')).toBe(false);
+
+      // custom 浅色底沿用暖纸 light 组，且清掉自定义 inline 变量。
+      applyThemeToDocument('custom', { accent: '#c9a227', base: 'light' });
+      expect(classes.has('light')).toBe(true);
+      expect(classes.has('plain')).toBe(false);
+      expect(vars.get('--cyan')).toBeTruthy();
+
+      applyThemeToDocument('dark', DEFAULT_CUSTOM_THEME);
+      expect(classes.size).toBe(0);
+      expect(vars.size).toBe(0);
+    } finally {
+      if (prevDoc === undefined) delete g.document;
+      else g.document = prevDoc;
+    }
   });
 
   it('持久化键口径固定', () => {

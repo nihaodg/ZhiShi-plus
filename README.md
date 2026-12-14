@@ -46,28 +46,43 @@
 - Kila 风格三栏布局：左侧会话栏（272px，可折叠）、中央圆角工作区、右侧检查器（320px）；浮动圆角面板、16/10/8 圆角、8px 面板间距、10px 边距。
 - 业务仍全部走 sidecar：GUI 只通过 `get_sidecar_port` IPC 取端口，HTTP / SSE / WS 直连 `127.0.0.1`，没有第二套后端。
 
-### 2. 两套成品主题 + 自定义主题
+### 2. 三套成品主题 + 自定义主题
 
 - 深色「Soft Porcelain Dark」：近黑中性底 + 青瓷强调。
-- 浅色「Warm Parchment」：暖羊皮纸底 + 赭金强调，用户气泡 / 选中态 / 滚动条同步暖化（替换原冷白「Porcelain graphite」）。
+- 暖色浅色「Warm Parchment」：暖羊皮纸底 + 赭金强调，用户气泡 / 选中态 / 滚动条同步暖化（替换原冷白「Porcelain graphite」）。
+- 标准浅色「Light Mode」：白色面板（`#FFFFFF`）+ 极浅灰画布（`#F3F4F6`），层次靠 1px 边线与极轻投影；深青强调色保证白底上的对比度，是现代 SaaS / 开发者工具的常见形态。
 - 自定义：设置 → 外观 → 自定义，取色器 + 5 个预设主色 + 深 / 浅底色；即时预览并持久化（`zhishi.gui.customAccent` / `zhishi.gui.customBase`）。
-- 浅色底会把自定义主色向近黑压到 58%，避免亮黄等颜色在白底上对比度不足；侧栏与状态栏的主题按钮按 **深色 → 浅色 → 自定义** 循环。
+- 浅色底会把自定义主色向近黑压到 58%，避免亮黄等颜色在白底上对比度不足；侧栏与状态栏的主题按钮按 **深色 → 浅色 → 标准浅色 → 自定义** 循环。
 
 <p align="center">
   <img src="assets/zhishi-plus/gui-light.png" alt="暖色浅色主题" width="49%">
-  <img src="assets/zhishi-plus/gui-custom-dark.png" alt="自定义深色主题" width="49%">
+  <img src="assets/zhishi-plus/gui-plain.png" alt="标准浅色主题（白底）" width="49%">
 </p>
 <p align="center">
+  <img src="assets/zhishi-plus/gui-custom-dark.png" alt="自定义深色主题" width="49%">
   <img src="assets/zhishi-plus/gui-custom-light.png" alt="自定义浅色主题" width="49%">
+</p>
+<p align="center">
   <img src="assets/zhishi-plus/appearance.png" alt="外观设置" width="49%">
 </p>
 
-### 3. Windows 打包与内置运行时
+### 3. 可选工作区（多目录对话）
+
+- 左侧栏顶部的工作区名可点击：列出最近使用的工作区，或「选择目录…」用系统目录选择器挑任意本地目录作为对话根目录。
+- 切换时 Rust 宿主停掉旧全局 sidecar，用新的 `--agent-dir` 重新拉起（工作区是 sidecar 的进程身份），随后前端整页重连；原工作区的线与会话留在磁盘，切回即可恢复。
+- 选择持久化在 `<数据目录>/gui-workspace.path`，重启 / 崩溃自动沿用；目录被删或 U 盘拔出时自动回落默认的 `<数据目录>/workspace`。
+- 「新会话」在当前工作区创建新对话（重置当前线），不同工作区的对话互不干扰。
+
+<p align="center">
+  <img src="assets/zhishi-plus/workspace-menu.png" alt="工作区选择菜单" width="82%">
+</p>
+
+### 4. Windows 打包与内置运行时
 
 - NSIS 安装包 + 免安装整合包；内置 Node 24.14 运行时、sidecar（`server-dist.js`）、CLI 与 `bundled-*` 资源，目标机无需预装 Node。
 - 本地构建无签名时使用 `--config '{"bundle":{"createUpdaterArtifacts":false}}'` 关闭 updater artifacts。
 
-### 4. 正确性 / 稳定性修复
+### 5. 正确性 / 稳定性修复
 
 - **工作区跨重启保留**：全局 sidecar 的 agent dir 固定为 `<数据目录>/workspace`；`SidecarInstance` 新增 `cleanup_dir`，退出时只删 temp 兜底目录，不再误删线 / 会话数据。
 - **Node 24 / Windows 复制崩溃**：非 ASCII 源路径的递归 `fs.cpSync` 会直接终止进程（exit 127）；改为逐项 `copyFileSync` 的 `copyDirRecursiveSync`（`src/server/utils/fs-utils.ts`），技能 / 配方播种与任务目录搬移共用。
@@ -75,7 +90,7 @@
 - **类型修复**：`src/server/skills-config.ts` 补 `unlinkSync` 导入。
 - SQLite 在 Node 24 走 `node:sqlite`，better-sqlite3 仅作旧 Node 兜底。
 
-### 5. 验证
+### 6. 验证
 
 - `npm run typecheck` 通过；主题 / 工作区 / fs-utils 等相关单测通过。
 - 实机 exe（Windows 11，150% DPI）：窗口 1280×840 逻辑像素，三栏无横向溢出，sidecar `/health/ready` = `ready`，控制台 0 错误，关闭后 sidecar 全部回收（residual=0）。

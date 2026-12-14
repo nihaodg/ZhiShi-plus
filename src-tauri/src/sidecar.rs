@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -112,6 +112,11 @@ const SIDECAR_MARKER: &str = "--zhishi-sidecar";
 // read by `cli.rs` to know which port to connect to.
 pub const PORT_FILE_NAME: &str = "sidecar.port";
 
+/// GUI 选择的工作区（全局 sidecar 的 --agent-dir）。纯文本绝对路径；每次
+/// 启动全局 sidecar 都读它，所以选择能跨重启/崩溃保留。文件缺失或指向的
+/// 目录已不存在时回落 `<数据目录>/workspace`。
+pub const WORKSPACE_FILE_NAME: &str = "gui-workspace.path";
+
 // ===== Crashed Node Tracking =====
 // When a bundled Node.js crashes with STATUS_ACCESS_VIOLATION (0xC0000005) on Windows —
 // usually a missing VC++ runtime DLL or some AV-injection incompatibility — mark it as
@@ -179,12 +184,51 @@ fn write_global_port_file(port: u16) {
     }
 }
 
-/// Remove the port file (called on app exit / sidecar shutdown).
-fn remove_global_port_file() {
+/// Remove the port file (called on app exit / sidecar shutdown, and before a
+/// workspace switch so the webview can't reconnect to the killed instance).
+pub fn remove_global_port_file() {
     if let Some(dir) = crate::app_dirs::zhishi_data_dir() {
         let port_file = dir.join(PORT_FILE_NAME);
         let _ = std::fs::remove_file(&port_file);
     }
+}
+
+/// 读用户选择的全局工作区。目录已不存在（被删/移走/U 盘拔掉）时返回
+/// None，让调用方回落到 `<数据目录>/workspace`——启动路径不能因为一个
+/// 失效记录而失败。
+pub fn read_selected_workspace() -> Option<PathBuf> {
+    let dir = crate::app_dirs::zhishi_data_dir()?;
+    let raw = std::fs::read_to_string(dir.join(WORKSPACE_FILE_NAME)).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() || !path.is_dir() {
+        ulog_warn!(
+            "[sidecar] persisted workspace {:?} is missing or not a directory — falling back to default workspace",
+            path
+        );
+        return None;
+    }
+    Some(path)
+}
+
+/// 持久化 GUI 选择的工作区（tmp+rename，读者不会看到半截路径）。
+pub fn persist_selected_workspace(path: &Path) -> Result<(), String> {
+    let dir = crate::app_dirs::zhishi_data_dir()
+        .ok_or_else(|| "数据目录不可用，无法保存工作区选择".to_string())?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("创建工作区配置目录失败：{e}"))?;
+    let dst = dir.join(WORKSPACE_FILE_NAME);
+    let tmp = dir.join(format!("{WORKSPACE_FILE_NAME}.tmp"));
+    std::fs::write(&tmp, path.to_string_lossy().as_ref())
+        .map_err(|e| format!("写入工作区配置失败：{e}"))?;
+    if let Err(e) = std::fs::rename(&tmp, &dst) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("保存工作区配置失败：{e}"));
+    }
+    Ok(())
 }
 
 // ===== Remote mode (1.8.7 P0.5 团队大脑) =====
@@ -2541,11 +2585,16 @@ fn check_sidecar_http_health(port: u16) -> bool {
 
 /// Start a Sidecar for a specific Tab
 /// Each Tab gets its own dedicated Sidecar (1:1 relationship)
+///
+/// `is_global` is explicit rather than inferred from `agent_dir`: the global
+/// sidecar may now run on a user-selected workspace (GUI workspace picker),
+/// yet must keep global semantics (`--no-pre-warm`, monitor coverage).
 pub fn start_tab_sidecar<R: Runtime>(
     app_handle: &AppHandle<R>,
     manager: &ManagedSidecarManager,
     tab_id: &str,
     agent_dir: Option<PathBuf>,
+    is_global: bool,
 ) -> Result<u16, String> {
     // Ensure file descriptor limit is high enough for Bun
     ensure_high_file_descriptor_limit();
@@ -2598,15 +2647,22 @@ pub fn start_tab_sidecar<R: Runtime>(
         .arg(port.to_string())
         .arg(SIDECAR_MARKER);
 
-    // Determine if this is a global sidecar and handle agent directory
-    let is_global = agent_dir.is_none();
+    // Global semantics + agent directory
     if is_global {
         cmd.arg("--no-pre-warm");
     }
     let mut cleanup_dir: Option<PathBuf> = None;
     let effective_agent_dir = if let Some(ref dir) = agent_dir {
+        // 用户选的工作区可能已被删/拔盘——启动即失败比半死 sidecar 好。
+        std::fs::create_dir_all(dir).map_err(|e| {
+            let err = format!("[sidecar] Failed to create agent directory {:?}: {}", dir, e);
+            ulog_error!("{}", err);
+            err
+        })?;
         cmd.arg("--agent-dir").arg(dir);
         Some(dir.clone())
+    } else if !is_global {
+        return Err("[sidecar] session sidecar requires an agent directory".to_string());
     } else {
         // Global sidecar 的工作区必须跨重启稳定：GUI 的线清单（line/list）、
         // 环境分线映射都按 workspace 过滤，temp-<pid> 目录会让每次启动都换
@@ -2854,10 +2910,22 @@ pub fn start_tab_sidecar<R: Runtime>(
 
 
 
-/// Start the global sidecar (for Settings page)
+/// Start the global sidecar. Workspace comes from the persisted GUI selection
+/// (`gui-workspace.path`), falling back to `<data>/workspace` when absent or
+/// the recorded directory no longer exists.
 pub fn start_global_sidecar<R: Runtime>(
     app_handle: &AppHandle<R>,
     manager: &ManagedSidecarManager,
+) -> Result<u16, String> {
+    start_global_sidecar_with_workspace(app_handle, manager, read_selected_workspace())
+}
+
+/// Start the global sidecar bound to an explicit workspace (GUI workspace
+/// picker). `None` = default `<data>/workspace` (or temp fallback).
+pub fn start_global_sidecar_with_workspace<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    manager: &ManagedSidecarManager,
+    workspace: Option<PathBuf>,
 ) -> Result<u16, String> {
     // 1.8.7 P0.5 团队大脑：远端模式下本机 sidecar spawn 路径整体关死——
     // lib.rs 启动直调与 monitor 自动重启都汇聚在这里，一处闸全盖住。
@@ -2866,7 +2934,7 @@ pub fn start_global_sidecar<R: Runtime>(
             "[sidecar] remote mode (团队大脑) active — local sidecar spawn bypassed".to_string(),
         );
     }
-    let port = start_tab_sidecar(app_handle, manager, GLOBAL_SIDECAR_ID, None)?;
+    let port = start_tab_sidecar(app_handle, manager, GLOBAL_SIDECAR_ID, workspace, true)?;
     // Write port file so the CLI can discover the running sidecar
     write_global_port_file(port);
     Ok(port)
